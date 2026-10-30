@@ -1,5 +1,59 @@
+# doc-ocr-pipeline
+
+An offline OCR pipeline for confidential industrial documents (inspection reports, handwritten notes, P&IDs). Everything runs locally, with no external API calls.
+
+## Status
+Work in progress. Currently implemented:
+- Tesseract baseline with per-word confidence
+- CER/WER evaluation script
+- First preprocessing experiment (inversion)
+
+Planned: deskew, denoise and binarize with measured gains, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
+
+## Privacy by design
+Test documents (`data/`) and OCR outputs (`outputs/`) are excluded from version control through `.gitignore`. No document data is ever committed or sent to an external service.
+
+## Setup (Windows)
+1. Install Tesseract (UB Mannheim build) with English language data.
+2. Create the environment and install dependencies:
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+3. In `src/ocr_baseline.py`, set `pytesseract.pytesseract.tesseract_cmd` to your `tesseract.exe` path if it is not on PATH.
+
+## Usage
+```
+python src\ocr_baseline.py data\raw\sample.png
+python src\evaluate.py sample
+python src\evaluate.py table_01 --full
+python src\preprocess.py data\raw\sample.png
+```
+
+## Evaluation method
+- Ground truth is transcribed manually into `data/ground_truth/<name>.txt`.
+- Text is lowercased, curly quotes are normalized, and whitespace is collapsed before comparison.
+- CER and WER are computed with Levenshtein edit distance divided by reference length.
+- Some rows score only the first few lines of a page (shown as "3 lines"). Partial scores can hide errors elsewhere on the page. Rows marked "whole" use full-page ground truth (`--full`).
+
 ## Results log
-| Image                | Method                             | CER   | WER    |
-|----------------------|------------------------------------|-------|--------|
-| sample.png (3 lines) | Tesseract, no preprocessing, psm 3 | 3.15% | 20.00% |
-| sample.png (3 lines) | Tesseract + invert, psm 3          | 2.36% | 12.00% |
+| Image | Method | Scope | CER | WER |
+|---|---|---|---|---|
+| sample.png | Tesseract, psm 3 | 3 lines | 3.15% | 20.00% |
+| sample.png | Tesseract + invert, psm 3 | 3 lines | 2.36% | 12.00% |
+| angled_01.jpg | Tesseract, psm 3 | 4 lines | 40.20% | 46.67% |
+| dim_01.jpg | Tesseract, psm 3 | 3 lines | 4.35% | 20.00% |
+| table_01.png | Tesseract, psm 3 | whole | 35.59% | 50.00% |
+| handwritten_01.jpg | Tesseract, psm 3 | whole | 97.10% | 100.00% |
+
+## Findings so far
+- Clean printed text: 93.5 mean confidence, with errors limited to a drop cap and missing spaces.
+- Inversion improved the first 3 lines of the light-on-dark page (WER 20% to 12%) but introduced a new error elsewhere on the page.
+- Angled photo: words were read correctly but in the wrong order (WER 46.67%), which motivates deskew.
+- Dim photo: the first 3 lines scored well, but 14 words elsewhere on the page scored below 60 confidence, so full-page ground truth is needed.
+- Table: a whole column was missed while mean confidence still read 84.9. Confidence only scores detected text.
+- Handwriting: Tesseract failed (CER 97%), which is the target case for the VLM fallback.
+
+## Limitations
+One image per document type so far, so results are indicative only. Ground truth was transcribed by a single person.

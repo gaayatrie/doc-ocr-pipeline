@@ -26,6 +26,8 @@ def edit_distance(a, b):
 def main():
     parser = argparse.ArgumentParser(description="Compute CER and WER")
     parser.add_argument("name", help="file name without extension, e.g. sample")
+    parser.add_argument("--full", action="store_true",
+                        help="reference covers the whole document")
     args = parser.parse_args()
 
     gt_path = Path("data/ground_truth") / f"{args.name}.txt"
@@ -35,11 +37,12 @@ def main():
     words = json.loads(ocr_path.read_text(encoding="utf-8"))
     hyp = normalize(" ".join(w["text"] for w in words))
 
-    # Temporary shortcut: cut the OCR text after the last word of the reference
-    last_word = ref.split()[-1]
-    pos = hyp.find(last_word)
-    if pos != -1:
-        hyp = hyp[:pos + len(last_word)]
+    if not args.full:
+        # Temporary shortcut: cut the OCR text after the last word of the reference
+        last_word = ref.split()[-1]
+        pos = hyp.find(last_word)
+        if pos != -1:
+            hyp = hyp[:pos + len(last_word)]
 
     cer = edit_distance(ref, hyp) / len(ref)
     wer = edit_distance(ref.split(), hyp.split()) / len(ref.split())
