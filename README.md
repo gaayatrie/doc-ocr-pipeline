@@ -6,9 +6,10 @@ An offline OCR pipeline for confidential industrial documents (inspection report
 Work in progress. Currently implemented:
 - Tesseract baseline with per-word confidence
 - CER/WER evaluation script
-- First preprocessing experiment (inversion)
+- Preprocessing experiments (inversion, Otsu binarization)
+- Page segmentation mode (psm) comparison on a table image
 
-Planned: deskew, denoise and binarize with measured gains, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
+Planned: grid-line removal, deskew, denoise, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
 
 ## Privacy by design
 Test documents (`data/`) and OCR outputs (`outputs/`) are excluded from version control through `.gitignore`. No document data is ever committed or sent to an external service.
@@ -26,9 +27,10 @@ pip install -r requirements.txt
 ## Usage
 ```
 python src\ocr_baseline.py data\raw\sample.png
+python src\ocr_baseline.py data\raw\table_01.png --psm 6
+python src\preprocess.py data\raw\table_01.png --op binary
 python src\evaluate.py sample
 python src\evaluate.py table_01 --full
-python src\preprocess.py data\raw\sample.png
 ```
 
 ## Evaluation method
@@ -45,6 +47,9 @@ python src\preprocess.py data\raw\sample.png
 | angled_01.jpg | Tesseract, psm 3 | 4 lines | 40.20% | 46.67% |
 | dim_01.jpg | Tesseract, psm 3 | 3 lines | 4.35% | 20.00% |
 | table_01.png | Tesseract, psm 3 | whole | 35.59% | 50.00% |
+| table_01.png | Tesseract, psm 6 | whole | 33.33% | 48.33% |
+| table_01.png | Tesseract, psm 11 | whole | 41.81% | 55.00% |
+| table_01.png | Tesseract + Otsu binarization, psm 3 | whole | 40.11% | 50.00% |
 | handwritten_01.jpg | Tesseract, psm 3 | whole | 97.10% | 100.00% |
 
 ## Findings so far
@@ -53,6 +58,7 @@ python src\preprocess.py data\raw\sample.png
 - Angled photo: words were read correctly but in the wrong order (WER 46.67%), which motivates deskew.
 - Dim photo: the first 3 lines scored well, but 14 words elsewhere on the page scored below 60 confidence, so full-page ground truth is needed.
 - Table: a whole column was missed while mean confidence still read 84.9. Confidence only scores detected text.
+- Table: changing the page segmentation mode (psm 6, 11) and Otsu binarization did not recover the Amps column. The binarized image shows the text clearly, so contrast is ruled out. Grid lines are the suspected cause (untested).
 - Handwriting: Tesseract failed (CER 97%), which is the target case for the VLM fallback.
 
 ## Limitations
