@@ -9,7 +9,7 @@ Work in progress. Currently implemented:
 - Preprocessing experiments (inversion, Otsu binarization)
 - Page segmentation mode (psm) comparison on a table image
 - Grid-line removal for tables
-- Deskew (Hough-line angle estimate)
+- Deskew (Hough-line angle estimate) and - Manual-corner perspective correction
 
 Planned: deskew, denoise, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
 
@@ -35,6 +35,7 @@ python src\evaluate.py sample
 python src\evaluate.py table_01 --full
 python src\preprocess.py data\raw\table_01.png --op nolines
 python src\preprocess.py data\raw\angled_01.jpg --op deskew
+python src\perspective.py data\raw\angled_01.jpg
 ```
 
 ## Evaluation method
@@ -48,30 +49,29 @@ python src\preprocess.py data\raw\angled_01.jpg --op deskew
 |---|---|---|---|---|
 | sample.png | Tesseract, psm 3 | 3 lines | 3.15% | 20.00% |
 | sample.png | Tesseract + invert, psm 3 | 3 lines | 2.36% | 12.00% |
-| angled_01.jpg | Tesseract, psm 3 | 4 lines | 40.20% | 46.67% |
+| angled_01.jpg | Tesseract, psm 3 | 3 lines | 42.22% | 50.00% |
+| angled_01.jpg | Tesseract + deskew v1 (min-area rect), psm 3 | 4 lines | 450.98%* | 706.67%* |
+| angled_01.jpg | Tesseract + deskew v2 (Hough lines), psm 3 | 3 lines | 34.44% | 58.33% |
+| angled_01.jpg | Tesseract + manual perspective warp, psm 3 | 3 lines | 0.00% | 0.00% |
 | dim_01.jpg | Tesseract, psm 3 | 3 lines | 4.35% | 20.00% |
 | table_01.png | Tesseract, psm 3 | whole | 35.59% | 50.00% |
 | table_01.png | Tesseract, psm 6 | whole | 33.33% | 48.33% |
 | table_01.png | Tesseract, psm 11 | whole | 41.81% | 55.00% |
 | table_01.png | Tesseract + Otsu binarization, psm 3 | whole | 40.11% | 50.00% |
-| handwritten_01.jpg | Tesseract, psm 3 | whole | 97.10% | 100.00% |
 | table_01.png | Tesseract + line removal v1, psm 3 | whole | 28.25% | 71.67% |
 | table_01.png | Tesseract + line removal v2 (dilated), psm 3 | whole | 9.60% | 38.33% |
-| angled_01.jpg | Tesseract + deskew v1 (min-area rect), psm 3 | 4 lines | 450.98%* | 706.67%* |
-| angled_01.jpg | Tesseract + deskew v1 (min-area rect), psm 3 | 4 lines | 450.98%* | 706.67%* |
-| angled_01.jpg | Tesseract + deskew v2 (Hough lines), psm 3 | 4 lines | 33.33% | 46.67% |
-*Inflated: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page.
+| handwritten_01.jpg | Tesseract, psm 3 | whole | 97.10% | 100.00% |
+
+*Inflated and not a real measurement: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page. This early deskew rotated the page about 90 degrees and is kept only as a record of a failed attempt. The other angled_01 rows are scored on a shared 3-line reference (heading, title, first code line), so they are comparable with each other. Line numbers in the grey gutter are not in that reference.
 
 ## Findings so far
 - Clean printed text: 93.5 mean confidence, with errors limited to a drop cap and missing spaces.
 - Inversion improved the first 3 lines of the light-on-dark page (WER 20% to 12%) but introduced a new error elsewhere on the page.
-- Angled photo: words were read correctly but in the wrong order (WER 46.67%), which motivates deskew.
 - Dim photo: the first 3 lines scored well, but 14 words elsewhere on the page scored below 60 confidence, so full-page ground truth is needed.
 - Table: a whole column was missed while mean confidence still read 84.9. Confidence only scores detected text.
 - Table: changing the page segmentation mode (psm 6, 11) and Otsu binarization did not recover the Amps column, ruling out layout and contrast. Removing the grid lines did: CER fell from 35.59% to 9.60%. WER is still 38.33%, partly because missing spaces ("1a" vs "1 a") count as whole-word errors, and dilating the line mask damaged some header letters.
+- Angled photo (scored on a shared 3-line reference): the heading lines were read in the wrong order (baseline CER 42.22%, WER 50.00%). Deskew alone gave a small CER gain but a worse WER (58.33%). Perspective correction with four manually chosen corners reached CER 0.00% and WER 0.00%, confirming perspective distortion as the main cause. Only the first 3 lines are scored, and the code lines below still contain errors. An earlier deskew that estimated the angle from all ink pixels rotated the page about 90 degrees and made OCR worse.
 - Handwriting: Tesseract failed (CER 97%), which is the target case for the VLM fallback.
-*Inflated: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page.
-- Angled photo: a naive deskew (minimum-area rectangle over all ink) rotated the page about 90 degrees and made OCR worse. Estimating the angle from Hough lines gave -1.01 degrees and a small CER gain (40.20% to 33.33%), but WER stayed at 46.67%. Perspective distortion is the suspected remaining cause.
 
 ## Limitations
 One image per document type so far, so results are indicative only. Ground truth was transcribed by a single person.
