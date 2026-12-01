@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 
 import cv2
-
+import numpy as np
 
 def invert(image):
     # Every pixel value v becomes 255 - v (white <-> black)
@@ -32,7 +32,26 @@ def remove_lines(image):
     cleaned = cv2.subtract(binary, lines)
     return cv2.bitwise_not(cleaned)
 
-OPERATIONS = {"invert": invert, "binary": to_binary, "nolines": remove_lines}
+def deskew(image):
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, 50, 150)
+    # Find line segments at least 300 px long (page and text edges)
+    lines = cv2.HoughLinesP(edges, 1, 3.14159 / 180, threshold=200,
+                            minLineLength=300, maxLineGap=20)
+    angles = []
+    if lines is not None:
+        for x1, y1, x2, y2 in lines.reshape(-1, 4):
+            a = np.degrees(np.arctan2(y2 - y1, x2 - x1))
+            if -20 < a < 20:  # keep only near-horizontal lines
+                angles.append(a)
+    angle = float(np.median(angles)) if angles else 0.0
+    print(f"Estimated tilt: {angle:.2f} degrees")
+    h, w = image.shape[:2]
+    matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    return cv2.warpAffine(image, matrix, (w, h), flags=cv2.INTER_CUBIC,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255))
+
+OPERATIONS = {"invert": invert, "binary": to_binary, "nolines": remove_lines, "deskew": deskew}
 
 
 def main():
