@@ -11,6 +11,7 @@ Work in progress. Currently implemented:
 - Grid-line removal for tables
 - Deskew (Hough-line angle estimate) and - Manual-corner perspective correction
 - Adaptive thresholding
+- Local VLM (SmolVLM-256M) tested on handwritten line crops
 
 Planned: deskew, denoise, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
 
@@ -26,6 +27,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 3. In `src/ocr_baseline.py`, set `pytesseract.pytesseract.tesseract_cmd` to your `tesseract.exe` path if it is not on PATH.
+4. To install PyTorch use install torch --index-url https://download.pytorch.org/whl/cpu and pip install transformers.
 
 ## Usage
 ```
@@ -38,6 +40,8 @@ python src\preprocess.py data\raw\table_01.png --op nolines
 python src\preprocess.py data\raw\angled_01.jpg --op deskew
 python src\perspective.py data\raw\angled_01.jpg
 python src\preprocess.py data\raw\dim_01.jpg --op adaptive
+python src\vlm_test.py data\raw\hw_line3.jpg
+
 ```
 
 ## Evaluation method
@@ -65,6 +69,8 @@ python src\preprocess.py data\raw\dim_01.jpg --op adaptive
 | handwritten_01.jpg | Tesseract, psm 3 | whole | 97.10% | 100.00% |
 | dim_01.jpg | Tesseract, psm 3 | whole | 58.21% | 79.28% |
 | dim_01.jpg | Tesseract + adaptive threshold (41, 15), psm 3 | whole | 18.86% | 63.06% |
+| handwritten_01 line crops (5) | Tesseract, psm 7 | 5 lines, pooled | 93.85% | 107.14% |
+| handwritten_01 line crops (5) | SmolVLM-256M-Instruct (CPU) | 5 lines, pooled | 20.00% | 57.14% |
 
 *Inflated and not a real measurement: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page. This early deskew rotated the page about 90 degrees and is kept only as a record of a failed attempt. The other angled_01 rows are scored on a shared 3-line reference (heading, title, first code line), so they are comparable with each other. Line numbers in the grey gutter are not in that reference.
 
@@ -77,6 +83,7 @@ python src\preprocess.py data\raw\dim_01.jpg --op adaptive
 - Angled photo (scored on a shared 3-line reference): the heading lines were read in the wrong order (baseline CER 42.22%, WER 50.00%). Deskew alone gave a small CER gain but a worse WER (58.33%). Perspective correction with four manually chosen corners reached CER 0.00% and WER 0.00%, confirming perspective distortion as the main cause. Only the first 3 lines are scored, and the code lines below still contain errors. An earlier deskew that estimated the angle from all ink pixels rotated the page about 90 degrees and made OCR worse.
 - Handwriting: Tesseract failed (CER 97%), which is the target case for the VLM fallback.
 - Dim photo: the 3-line score (CER 4.35%) hid the problem. On the full page the baseline scored CER 58.21%, WER 79.28%, because the shadow band erased much of the code. Mean confidence still read 69.6.Adaptive thresholding recovered it (CER 18.86%, WER 63.06%); remaining errors are mostly digit/letter confusions. Parameters are untuned.
+- Handwriting (5 hand-cropped lines, one writer): Tesseract found nothing on three lines and garbage on two (pooled CER 93.85%), while SmolVLM-256M on CPU reached pooled CER 20.00%, WER 57.14%, in about 12 to 14 s per line. Tesseract's confidence was low (8 to 26) or absent on these lines, which supports using it as the routing signal. The VLM still failed on one line, and crops were chosen by hand.
 
 ## Limitations
 -One image per document type so far, so results are indicative only. Ground truth was transcribed by a single person.
