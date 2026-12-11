@@ -43,6 +43,7 @@ python src\perspective.py data\raw\angled_01.jpg
 python src\preprocess.py data\raw\dim_01.jpg --op adaptive
 python src\vlm_test.py data\raw\hw_line3.jpg
 python src\hybrid.py data\raw\hw_line1.jpg --psm 7 --threshold 40
+python src\pipeline.py data\raw\handwritten_01.jpg --smear 15 --blue
 
 ```
 
@@ -79,6 +80,7 @@ python src\hybrid.py data\raw\hw_line1.jpg --psm 7 --threshold 40
 | dim_01.jpg (adaptive) | Hybrid v2 (threshold 40, length guard) | whole | 19.54% | 63.96% |
 | handwritten_01 line crops (5) | Hybrid v2 (threshold 70, length guard), psm 7 | 5 lines, pooled | 30.77% | 71.43% |
 | handwritten_01.jpg | Hybrid v2 (threshold 70, length guard) | whole | 97.10% | 100.00% |
+| handwritten_01.jpg | Line detector (blue ink) + SmolVLM-256M, all 5 lines sent to VLM | whole | 36.23% | 78.57% |
 
 *Inflated and not a real measurement: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page. This early deskew rotated the page about 90 degrees and is kept only as a record of a failed attempt. The other angled_01 rows are scored on a shared 3-line reference (heading, title, first code line), so they are comparable with each other. Line numbers in the grey gutter are not in that reference.
 
@@ -94,6 +96,7 @@ python src\hybrid.py data\raw\hw_line1.jpg --psm 7 --threshold 40
 - Handwriting (5 hand-cropped lines, one writer): Tesseract found nothing on three lines and garbage on two (pooled CER 93.85%), while SmolVLM-256M on CPU reached pooled CER 20.00%, WER 57.14%, in about 12 to 14 s per line. Tesseract's confidence was low (8 to 26) or absent on these lines, which supports using it as the routing signal. The VLM still failed on one line, and crops were chosen by hand.
 - Hybrid fallback (SmolVLM-256M): without an output check, it made the printed page far worse (CER 18.86% to 243.01%) because it invented text for crops. A length guard cut that to 28.09%, and a lower threshold (40) gave 19.54%, still no better than Tesseract alone. The VLM only helped on handwriting, where Tesseract found nothing or garbage (confidence below about 30). The threshold and guard are untuned and tested on one page.
 - Hybrid on the full handwritten page matched Tesseract alone (CER 97.10%), because Tesseract detected only 2 regions and the VLM described both instead of transcribing them. The fallback can only re-read regions Tesseract detects, so a Tesseract-independent text-line detector is needed.
+- Full-page handwriting: a Tesseract-independent line detector (blue-ink colour mask, horizontal smear) feeding crops to SmolVLM-256M took the page from CER 97.10% to 36.23% (WER 100.00% to 78.57%), at about 19 s per line on a 2-core CPU. Tesseract contributed no text on this page. The detector only works for blue ink on grey ruled paper and was tuned on one photo.
 
 ## Limitations
 -One image per document type so far, so results are indicative only. Ground truth was transcribed by a single person.
