@@ -12,6 +12,7 @@ Work in progress. Currently implemented:
 - Deskew (Hough-line angle estimate) and - Manual-corner perspective correction
 - Adaptive thresholding
 - Local VLM (SmolVLM-256M) tested on handwritten line crops
+- Hybrid Tesseract + local VLM fallback (experimental)
 
 Planned: deskew, denoise, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
 
@@ -41,6 +42,7 @@ python src\preprocess.py data\raw\angled_01.jpg --op deskew
 python src\perspective.py data\raw\angled_01.jpg
 python src\preprocess.py data\raw\dim_01.jpg --op adaptive
 python src\vlm_test.py data\raw\hw_line3.jpg
+python src\hybrid.py data\raw\hw_line1.jpg --psm 7 --threshold 40
 
 ```
 
@@ -71,6 +73,10 @@ python src\vlm_test.py data\raw\hw_line3.jpg
 | dim_01.jpg | Tesseract + adaptive threshold (41, 15), psm 3 | whole | 18.86% | 63.06% |
 | handwritten_01 line crops (5) | Tesseract, psm 7 | 5 lines, pooled | 93.85% | 107.14% |
 | handwritten_01 line crops (5) | SmolVLM-256M-Instruct (CPU) | 5 lines, pooled | 20.00% | 57.14% |
+| handwritten_01 line crops (5) | Hybrid v1 (Tesseract + SmolVLM, threshold 70), psm 7 | 5 lines, pooled | 56.92% | 85.71% |
+| dim_01.jpg (adaptive) | Hybrid v1 (threshold 70, no output check) | whole | 243.01% | 322.52% |
+| dim_01.jpg (adaptive) | Hybrid v2 (threshold 70, length guard) | whole | 28.09% | 68.47% |
+| dim_01.jpg (adaptive) | Hybrid v2 (threshold 40, length guard) | whole | 19.54% | 63.96% |
 
 *Inflated and not a real measurement: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page. This early deskew rotated the page about 90 degrees and is kept only as a record of a failed attempt. The other angled_01 rows are scored on a shared 3-line reference (heading, title, first code line), so they are comparable with each other. Line numbers in the grey gutter are not in that reference.
 
@@ -84,6 +90,7 @@ python src\vlm_test.py data\raw\hw_line3.jpg
 - Handwriting: Tesseract failed (CER 97%), which is the target case for the VLM fallback.
 - Dim photo: the 3-line score (CER 4.35%) hid the problem. On the full page the baseline scored CER 58.21%, WER 79.28%, because the shadow band erased much of the code. Mean confidence still read 69.6.Adaptive thresholding recovered it (CER 18.86%, WER 63.06%); remaining errors are mostly digit/letter confusions. Parameters are untuned.
 - Handwriting (5 hand-cropped lines, one writer): Tesseract found nothing on three lines and garbage on two (pooled CER 93.85%), while SmolVLM-256M on CPU reached pooled CER 20.00%, WER 57.14%, in about 12 to 14 s per line. Tesseract's confidence was low (8 to 26) or absent on these lines, which supports using it as the routing signal. The VLM still failed on one line, and crops were chosen by hand.
+- Hybrid fallback (SmolVLM-256M): without an output check, it made the printed page far worse (CER 18.86% to 243.01%) because it invented text for crops. A length guard cut that to 28.09%, and a lower threshold (40) gave 19.54%, still no better than Tesseract alone. The VLM only helped on handwriting, where Tesseract found nothing or garbage (confidence below about 30). The threshold and guard are untuned and tested on one page.
 
 ## Limitations
 -One image per document type so far, so results are indicative only. Ground truth was transcribed by a single person.
