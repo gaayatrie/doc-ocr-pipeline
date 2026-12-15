@@ -55,9 +55,16 @@ def adaptive_binary(image):
     # Each pixel is compared with the average of its 41x41 neighbourhood
     return cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
                                  cv2.THRESH_BINARY, 41, 15)
+def denoise_adaptive(image):
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    # Smooth the speckle first, so it is not mistaken for ink
+    gray = cv2.GaussianBlur(gray, (5, 5), 0)
+    return cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                 cv2.THRESH_BINARY, 41, 15)
 
-OPERATIONS = {"invert": invert, "binary": to_binary, "nolines": remove_lines, "deskew": deskew, "adaptive": adaptive_binary}
-
+OPERATIONS = {"invert": invert, "binary": to_binary, "nolines": remove_lines,
+              "deskew": deskew, "adaptive": adaptive_binary,
+              "denoise": denoise_adaptive}
 
 def main():
     parser = argparse.ArgumentParser(description="Preprocess an image")
