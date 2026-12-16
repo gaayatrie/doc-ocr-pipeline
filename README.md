@@ -1,119 +1,113 @@
 # doc-ocr-pipeline
 
-An offline OCR pipeline for confidential industrial documents (inspection reports, handwritten notes, P&IDs). Everything runs locally, with no external API calls.
-
-## Status
-Work in progress. Currently implemented:
-- Tesseract baseline with per-word confidence
-- CER/WER evaluation script
-- Preprocessing experiments (inversion, Otsu binarization)
-- Page segmentation mode (psm) comparison on a table image
-- Grid-line removal for tables
-- Deskew (Hough-line angle estimate) and - Manual-corner perspective correction
-- Adaptive thresholding
-- Local VLM (SmolVLM-256M) tested on handwritten line crops
-- Hybrid Tesseract + local VLM fallback (experimental)
-
-Planned: deskew, denoise, a confidence-guided fallback to a small local vision-language model, a ~100-document evaluation, and a CLI or Streamlit interface.
+An offline OCR pipeline for confidential documents (inspection reports, handwritten notes, tables). Everything runs on the local machine: no cloud services and no API calls at inference time. It combines OpenCV preprocessing, Tesseract with per-word confidence, and a small on-device vision-language model (SmolVLM-256M) that re-reads lines Tesseract is unsure about. It was built and measured on a 4 GB RAM, 2-core, CPU-only laptop.
 
 ## Privacy by design
-Test documents (`data/`) and OCR outputs (`outputs/`) are excluded from version control through `.gitignore`. No document data is ever committed or sent to an external service.
+- Test documents (`data/`) and OCR outputs (`outputs/`) are excluded from git through `.gitignore`. No document is ever committed.
+- All recognition runs locally. The only network access is a one-time download of the VLM weights from Hugging Face on first use; after that the model runs offline from the local cache.
 
-## Setup (Windows)
+## What it does
+1. **Preprocess** the image (denoise, then local adaptive threshold; other operations are available).
+2. **Tesseract** reads it and reports a confidence for every word.
+3. Lines with **low confidence** (or no text at all) are cropped and re-read by a **local VLM**. An output-length guard rejects model answers that are far longer than the line they replace.
+4. For handwriting, a **text-line detector** finds the lines first, because Tesseract often detects nothing on handwriting.
+
+## Setup (Windows, tested on Python 3.11, Tesseract 5.5.3)
 1. Install Tesseract (UB Mannheim build) with English language data.
-2. Create the environment and install dependencies:
+2. In `src/ocr_baseline.py`, set `pytesseract.pytesseract.tesseract_cmd` to the full path of your `tesseract.exe`.
+3. Create the environment and install dependencies. The CPU-only PyTorch build goes in first:
 ```
 python -m venv .venv
 .venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 ```
-3. In `src/ocr_baseline.py`, set `pytesseract.pytesseract.tesseract_cmd` to your `tesseract.exe` path if it is not on PATH.
-4. To install PyTorch use install torch --index-url https://download.pytorch.org/whl/cpu and pip install transformers.
+Versions used: torch 2.15.0 (CPU), transformers 5.25.0.
 
 ## Usage
 ```
-python src\ocr_baseline.py data\raw\sample.png
-python src\ocr_baseline.py data\raw\table_01.png --psm 6
-python src\preprocess.py data\raw\table_01.png --op binary
-python src\evaluate.py sample
-python src\evaluate.py table_01 --full
-python src\preprocess.py data\raw\table_01.png --op nolines
-python src\preprocess.py data\raw\angled_01.jpg --op deskew
-python src\perspective.py data\raw\angled_01.jpg
-python src\preprocess.py data\raw\dim_01.jpg --op adaptive
-python src\vlm_test.py data\raw\hw_line3.jpg
-python src\hybrid.py data\raw\hw_line1.jpg --psm 7 --threshold 40
-python src\pipeline.py data\raw\handwritten_01.jpg --smear 15 --blue
-python src\make_dataset.py
-python src\batch_eval.py --methods tesseract adaptive denoise
-
+python src\ocr_cli.py data\raw\page.png                       # printed page
+python src\ocr_cli.py data\raw\page.png --no-vlm              # printed page, skip the VLM
+python src\ocr_cli.py data\raw\note.jpg --handwriting --blue  # handwriting, blue ink on ruled paper
+python src\make_dataset.py                                    # generate the synthetic test set
+python src\batch_eval.py --methods tesseract adaptive denoise --split test
+python src\evaluate.py <name> --full                          # score one output against data/ground_truth/<name>.txt
+python src\preprocess.py data\raw\page.png --op denoise       # ops: invert, binary, nolines, deskew, adaptive, denoise
+python src\perspective.py data\raw\photo.jpg                  # click 4 corners to flatten a photographed page
 ```
 
 ## Evaluation method
-- Ground truth is transcribed manually into `data/ground_truth/<name>.txt`.
-- Text is lowercased, curly quotes are normalized, and whitespace is collapsed before comparison.
-- CER and WER are computed with Levenshtein edit distance divided by reference length.
-- Some rows score only the first few lines of a page (shown as "3 lines"). Partial scores can hide errors elsewhere on the page. Rows marked "whole" use full-page ground truth (`--full`).
+- CER and WER use Levenshtein edit distance divided by reference length. Group figures are pooled (total edits over total reference length), not averaged per page.
+- Text is lowercased, curly quotes are normalised and whitespace is collapsed before comparison.
+- Ground truth for real photos was transcribed by hand. Ground truth for synthetic pages is the exact text the generator drew.
+- Synthetic pages are tagged `tune` or `test` in `data/manifest.json`. Settings were chosen on `tune` pages and each reported synthetic result below is from the `test` half.
 
 ## Dataset
-Test documents are generated by `src/make_dataset.py` (30 synthetic inspection-report pages, 10 each of clean, medium and hard) with a fixed seed, so the exact set can be recreated. The generator writes the exact text it draws, so ground truth is free and exact. Medium adds a small tilt, blur and noise. Hard adds a larger tilt, a shadow band, reduced contrast, blur and noise. Each page is tagged "tune" or "test" in `data/manifest.json`: thresholds are chosen on "tune" pages only and results are reported on "test" pages. Synthetic pages are simulated and easier than real photos, so real photos (angled, dim, table, handwritten) are evaluated separately.
+- **Synthetic:** 30 inspection-report pages from `src/make_dataset.py` (fixed seed): 10 clean, 10 medium (small tilt, blur, noise), 10 hard (larger tilt, shadow band, reduced contrast, blur, noise). The noise is simulated Gaussian noise.
+- **Real photos:** one printed page photographed in dim light with a shadow, one angled photo of a printed page, one table screenshot, one handwritten page, and one clean book page. One image of each kind.
 
-## Results log
+## Results
+
+### Synthetic pages (5 held-out pages per level)
+| Level | Tesseract alone | Adaptive threshold | Denoise + adaptive threshold |
+|---|---|---|---|
+| clean | 0.56% CER / 2.16% WER | 0.56% / 2.16% | 0.06% / 0.43% |
+| medium | 0.30% / 2.58% | 54.45% / 81.55% | 0.43% / 2.58% |
+| hard | 53.80% / 66.81% | 89.91% / 96.07% | 0.24% / 1.31% |
+| all 15 | 18.32% / 23.63% | 48.54% / 59.80% | 0.24% / 1.44% |
+
+On the 5 hard `tune` pages the VLM fallback sent 0 lines to the model after denoising, so the hybrid equalled denoised Tesseract (0.98% CER, 6.49% WER).
+
+### Real photos
 | Image | Method | Scope | CER | WER |
 |---|---|---|---|---|
-| sample.png | Tesseract, psm 3 | 3 lines | 3.15% | 20.00% |
-| sample.png | Tesseract + invert, psm 3 | 3 lines | 2.36% | 12.00% |
-| angled_01.jpg | Tesseract, psm 3 | 3 lines | 42.22% | 50.00% |
-| angled_01.jpg | Tesseract + deskew v1 (min-area rect), psm 3 | 4 lines | 450.98%* | 706.67%* |
-| angled_01.jpg | Tesseract + deskew v2 (Hough lines), psm 3 | 3 lines | 34.44% | 58.33% |
-| angled_01.jpg | Tesseract + manual perspective warp, psm 3 | 3 lines | 0.00% | 0.00% |
-| dim_01.jpg | Tesseract, psm 3 | 3 lines | 4.35% | 20.00% |
-| table_01.png | Tesseract, psm 3 | whole | 35.59% | 50.00% |
-| table_01.png | Tesseract, psm 6 | whole | 33.33% | 48.33% |
-| table_01.png | Tesseract, psm 11 | whole | 41.81% | 55.00% |
-| table_01.png | Tesseract + Otsu binarization, psm 3 | whole | 40.11% | 50.00% |
-| table_01.png | Tesseract + line removal v1, psm 3 | whole | 28.25% | 71.67% |
-| table_01.png | Tesseract + line removal v2 (dilated), psm 3 | whole | 9.60% | 38.33% |
-| handwritten_01.jpg | Tesseract, psm 3 | whole | 97.10% | 100.00% |
-| dim_01.jpg | Tesseract, psm 3 | whole | 58.21% | 79.28% |
-| dim_01.jpg | Tesseract + adaptive threshold (41, 15), psm 3 | whole | 18.86% | 63.06% |
-| handwritten_01 line crops (5) | Tesseract, psm 7 | 5 lines, pooled | 93.85% | 107.14% |
-| handwritten_01 line crops (5) | SmolVLM-256M-Instruct (CPU) | 5 lines, pooled | 20.00% | 57.14% |
-| handwritten_01 line crops (5) | Hybrid v1 (Tesseract + SmolVLM, threshold 70), psm 7 | 5 lines, pooled | 56.92% | 85.71% |
-| dim_01.jpg (adaptive) | Hybrid v1 (threshold 70, no output check) | whole | 243.01% | 322.52% |
-| dim_01.jpg (adaptive) | Hybrid v2 (threshold 70, length guard) | whole | 28.09% | 68.47% |
-| dim_01.jpg (adaptive) | Hybrid v2 (threshold 40, length guard) | whole | 19.54% | 63.96% |
-| handwritten_01 line crops (5) | Hybrid v2 (threshold 70, length guard), psm 7 | 5 lines, pooled | 30.77% | 71.43% |
-| handwritten_01.jpg | Hybrid v2 (threshold 70, length guard) | whole | 97.10% | 100.00% |
-| handwritten_01.jpg | Line detector (blue ink) + SmolVLM-256M, all 5 lines sent to VLM | whole | 36.23% | 78.57% |
-| synthetic clean (5 test pages) | Tesseract | whole | 0.56% | 2.16% |
-| synthetic medium (5 test pages) | Tesseract | whole | 0.30% | 2.58% |
-| synthetic medium (5 test pages) | Adaptive threshold + Tesseract | whole | 54.45% | 81.55% |
-| synthetic hard (5 test pages) | Tesseract | whole | 53.80% | 66.81% |
-| synthetic hard (5 test pages) | Adaptive threshold + Tesseract | whole | 89.91% | 96.07% |
-| synthetic clean (5 test pages) | Denoise + adaptive threshold + Tesseract | whole | 0.06% | 0.43% |
-| synthetic medium (5 test pages) | Denoise + adaptive threshold + Tesseract | whole | 0.43% | 2.58% |
-| synthetic hard (5 test pages) | Denoise + adaptive threshold + Tesseract | whole | 0.24% | 1.31% |
-| synthetic hard (5 tune pages) | Denoise + Tesseract + VLM fallback (threshold 50) | whole | 0.98% | 6.49% |
+| dim_01 (shadow) | Tesseract | whole page | 58.21% | 79.28% |
+| dim_01 | Adaptive threshold | whole page | 18.86% | 63.06% |
+| dim_01 | Denoise + adaptive threshold | whole page | 19.81% | 56.76% |
+| table_01 | Tesseract, psm 3 | whole | 35.59% | 50.00% |
+| table_01 | Tesseract, psm 6 | whole | 33.33% | 48.33% |
+| table_01 | Tesseract, psm 11 | whole | 41.81% | 55.00% |
+| table_01 | Otsu binarization | whole | 40.11% | 50.00% |
+| table_01 | Grid-line removal v1 | whole | 28.25% | 71.67% |
+| table_01 | Grid-line removal v2 (dilated mask) | whole | 9.60% | 38.33% |
+| angled_01 | Tesseract | 3 lines | 42.22% | 50.00% |
+| angled_01 | Deskew (Hough-line angle) | 3 lines | 34.44% | 58.33% |
+| angled_01 | Perspective warp (4 hand-picked corners) | 3 lines | 0.00% | 0.00% |
+| sample.png (light text on dark) | Tesseract | 3 lines | 3.15% | 20.00% |
+| sample.png | Inversion | 3 lines | 2.36% | 12.00% |
+| handwritten_01 | Tesseract | whole | 97.10% | 100.00% |
+| handwritten_01 | Tesseract boxes + VLM fallback | whole | 97.10% | 100.00% |
+| handwritten_01 | Line detector + VLM (all 5 lines) | whole | 36.23% | 78.57% |
 
-*Inflated and not a real measurement: the evaluation shortcut failed to trim the OCR text, so the comparison covers the whole page. This early deskew rotated the page about 90 degrees and is kept only as a record of a failed attempt. The other angled_01 rows are scored on a shared 3-line reference (heading, title, first code line), so they are comparable with each other. Line numbers in the grey gutter are not in that reference.
+### Handwriting, 5 hand-cropped lines (pooled)
+| Method | CER | WER |
+|---|---|---|
+| Tesseract, psm 7 | 93.85% | 107.14% |
+| SmolVLM-256M alone | 20.00% | 57.14% |
+| Hybrid, no output guard | 56.92% | 85.71% |
+| Hybrid, output-length guard | 30.77% | 71.43% |
 
-## Findings so far
-- Clean printed text: 93.5 mean confidence, with errors limited to a drop cap and missing spaces.
-- Inversion improved the first 3 lines of the light-on-dark page (WER 20% to 12%) but introduced a new error elsewhere on the page.
-- Dim photo: the first 3 lines scored well, but 14 words elsewhere on the page scored below 60 confidence, so full-page ground truth is needed.
-- Table: a whole column was missed while mean confidence still read 84.9. Confidence only scores detected text.
-- Table: changing the page segmentation mode (psm 6, 11) and Otsu binarization did not recover the Amps column, ruling out layout and contrast. Removing the grid lines did: CER fell from 35.59% to 9.60%. WER is still 38.33%, partly because missing spaces ("1a" vs "1 a") count as whole-word errors, and dilating the line mask damaged some header letters.
-- Angled photo (scored on a shared 3-line reference): the heading lines were read in the wrong order (baseline CER 42.22%, WER 50.00%). Deskew alone gave a small CER gain but a worse WER (58.33%). Perspective correction with four manually chosen corners reached CER 0.00% and WER 0.00%, confirming perspective distortion as the main cause. Only the first 3 lines are scored, and the code lines below still contain errors. An earlier deskew that estimated the angle from all ink pixels rotated the page about 90 degrees and made OCR worse.
-- Handwriting: Tesseract failed (CER 97%), which is the target case for the VLM fallback.
-- Dim photo: the 3-line score (CER 4.35%) hid the problem. On the full page the baseline scored CER 58.21%, WER 79.28%, because the shadow band erased much of the code. Mean confidence still read 69.6.Adaptive thresholding recovered it (CER 18.86%, WER 63.06%); remaining errors are mostly digit/letter confusions. Parameters are untuned.
-- Handwriting (5 hand-cropped lines, one writer): Tesseract found nothing on three lines and garbage on two (pooled CER 93.85%), while SmolVLM-256M on CPU reached pooled CER 20.00%, WER 57.14%, in about 12 to 14 s per line. Tesseract's confidence was low (8 to 26) or absent on these lines, which supports using it as the routing signal. The VLM still failed on one line, and crops were chosen by hand.
-- Hybrid fallback (SmolVLM-256M): without an output check, it made the printed page far worse (CER 18.86% to 243.01%) because it invented text for crops. A length guard cut that to 28.09%, and a lower threshold (40) gave 19.54%, still no better than Tesseract alone. The VLM only helped on handwriting, where Tesseract found nothing or garbage (confidence below about 30). The threshold and guard are untuned and tested on one page.
-- Hybrid on the full handwritten page matched Tesseract alone (CER 97.10%), because Tesseract detected only 2 regions and the VLM described both instead of transcribing them. The fallback can only re-read regions Tesseract detects, so a Tesseract-independent text-line detector is needed.
-- Full-page handwriting: a Tesseract-independent line detector (blue-ink colour mask, horizontal smear) feeding crops to SmolVLM-256M took the page from CER 97.10% to 36.23% (WER 100.00% to 78.57%), at about 19 s per line on a 2-core CPU. Tesseract contributed no text on this page. The detector only works for blue ink on grey ruled paper and was tuned on one photo.
-- Synthetic test pages (15 held-out): Gaussian blur before adaptive thresholding cut hard-page CER from 53.80% (Tesseract alone) to 0.24%, while plain adaptive thresholding made it worse (89.91%) because it turned speckle noise into ink. On medium pages the denoised result was level with Tesseract alone (0.43% vs 0.30% CER). The noise is synthetic Gaussian noise, which a blur is designed to remove, so this may not carry over to real photos.
-- Hybrid fallback on synthetic hard pages: after denoising, no line fell below the confidence threshold (0 lines sent to the VLM), so the result equals denoised Tesseract alone. On printed pages the gain comes from preprocessing; the VLM fallback helped only on handwriting, where Tesseract found little or nothing (one page, one writer).
+### VLM fallback on a printed photo (dim_01, adaptive images)
+| Method | CER | WER |
+|---|---|---|
+| Tesseract alone | 18.86% | 63.06% |
+| Hybrid, threshold 70, no guard | 243.01% | 322.52% |
+| Hybrid, threshold 70, length guard | 28.09% | 68.47% |
+| Hybrid, threshold 40, length guard | 19.54% | 63.96% |
+
+## Findings
+- **Preprocessing choice matters more than model size on printed pages.** Plain adaptive thresholding turned speckle noise into ink and made synthetic hard pages worse (89.91% CER); blurring first fixed it (0.24%). On the real shadowed photo, adaptive thresholding cut CER from 58.21% to about 19%.
+- **Failures can hide behind good confidence.** The table scored 84.9 mean confidence while a whole column was missing, because confidence only scores text that was detected. Page segmentation modes (psm 6, 11) and binarization did not recover it; removing the grid lines did (CER 35.59% to 9.60%).
+- **Perspective was the real cause on the angled photo.** A rotation-only deskew gave a small CER gain but a worse WER; flattening the page with a perspective warp read the three scored lines perfectly.
+- **The VLM only helps where Tesseract is very poor.** On handwriting, Tesseract found nothing or garbage (CER 93.85%); the 256M VLM reached 20.00% on hand-cropped lines. On printed pages it invented text (descriptions, LaTeX, loops) until an output-length guard was added, and even then it did not beat Tesseract.
+- **The fallback can only re-read regions that something detects.** On a full handwritten page, Tesseract found 2 words, so the hybrid matched Tesseract alone. A separate text-line detector was needed.
+- **Cost on a 2-core CPU:** about 12 to 20 s per VLM line, roughly 80 s for a five-line page. Printed pages that need no fallback take about 20 s.
 
 ## Limitations
--One image per document type so far, so results are indicative only. Ground truth was transcribed by a single person.
--The 3-line reference for angled_01 was chosen after inspecting outputs, so its scores are indicative only.
+- Most real-photo results are one image per case, so they show the method works, not how often.
+- The synthetic noise is Gaussian noise that a blur is designed to remove, so its gains may not carry over to real photos. On the one real shadowed photo, denoising added nothing over plain adaptive thresholding.
+- The perspective warp uses four hand-picked corners. It is semi-automatic.
+- The handwriting line detector separates blue ink from grey ruled lines, so it only works for blue ink on ruled paper. It was tuned on the one page it is scored on.
+- The angled_01 reference (3 lines) was chosen after inspecting outputs, and scores on partial references can hide errors elsewhere on the page.
+- The confidence threshold (50) and output-length guard (40 characters) are hand-chosen and lightly tuned.
+- The handwriting result comes from one page by one writer.
