@@ -23,6 +23,16 @@ def edit_distance(a, b):
     return prev[-1]
 
 
+def load_hypothesis(name):
+    # OCR output is either a JSON word list or a plain text file
+    json_path = Path("outputs") / f"{name}.json"
+    txt_path = Path("outputs") / f"{name}.txt"
+    if json_path.exists():
+        words = json.loads(json_path.read_text(encoding="utf-8"))
+        return normalize(" ".join(w["text"] for w in words))
+    return normalize(txt_path.read_text(encoding="utf-8"))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compute CER and WER")
     parser.add_argument("name", help="file name without extension, e.g. sample")
@@ -31,11 +41,8 @@ def main():
     args = parser.parse_args()
 
     gt_path = Path("data/ground_truth") / f"{args.name}.txt"
-    ocr_path = Path("outputs") / f"{args.name}.json"
-
     ref = normalize(gt_path.read_text(encoding="utf-8"))
-    words = json.loads(ocr_path.read_text(encoding="utf-8"))
-    hyp = normalize(" ".join(w["text"] for w in words))
+    hyp = load_hypothesis(args.name)
 
     if not args.full:
         # Temporary shortcut: cut the OCR text after the last word of the reference
